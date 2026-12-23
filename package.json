@@ -1,0 +1,45 @@
+{
+  "name": "keymaster-sandbox",
+  "version": "0.1.0",
+  "description": "Keymaster Files 沙箱装载器：资源装配、隔离文档、承载页与业务端口交接",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bsv8/KeymasterSandbox.git"
+  },
+  "sideEffects": false,
+  "license": "SEE LICENSE IN LICENSE",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "prepublishOnly": "pnpm run typecheck && pnpm run build",
+    "prepare": "pnpm run build",
+    "build": "node scripts/build-sandbox-bundles.mjs && tsup",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "tsup": "8.5.1",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "packageManager": "pnpm@11.5.1"
+}
