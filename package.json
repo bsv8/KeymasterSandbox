@@ -1,6 +1,6 @@
 {
   "name": "keymaster-sandbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Keymaster Files 沙箱装载器：资源装配、隔离文档、承载页与业务端口交接",
   "type": "module",
   "repository": {

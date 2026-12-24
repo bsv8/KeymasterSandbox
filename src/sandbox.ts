@@ -149,24 +149,22 @@ export function sandboxLoaderMain(): void {
   if (!cfg) return;
   const parentWin = window.parent;
   const files = new Map<string, { mime: string; bytes: Uint8Array }>();
-  // 同哈希多 MIME：内容只收一份，资源描述保留全部 MIME。
-  const expectedByHash = new Map<string, { mimes: string[]; size: number; primaryMime: string }>();
+  // 同一 Seed Hash 只有一个签名 MIME；重复哈希在验单阶段已拒绝，这里再防一层。
+  const expectedByHash = new Map<string, { mime: string; size: number }>();
+  let duplicateHash = "";
   for (const r of cfg.expected) {
-    const group = expectedByHash.get(r.seedHashHex);
-    if (group) {
-      if (!group.mimes.includes(r.mime)) group.mimes.push(r.mime);
+    if (expectedByHash.has(r.seedHashHex)) {
+      duplicateHash = r.seedHashHex;
     } else {
-      expectedByHash.set(r.seedHashHex, { mimes: [r.mime], size: r.size, primaryMime: r.mime });
+      expectedByHash.set(r.seedHashHex, { mime: r.mime, size: r.size });
     }
-  }
-  for (const group of expectedByHash.values()) {
-    group.primaryMime = group.mimes.find((m) => sandboxKindForMime(m)) ?? group.mimes[0]!;
   }
   let started = false;
 
   const reportError = (message: string) => {
     try { parentWin.postMessage({ type: "keymaster-sandbox-error", generation: cfg.generation, message }, "*"); } catch { /* 宿主已退出 */ }
   };
+  if (duplicateHash) reportError(`重复 Seed Hash 资源：${duplicateHash}`);
 
   const assemble = () => {
     try {
@@ -193,53 +191,21 @@ export function sandboxLoaderMain(): void {
         order.push(hash);
       };
       visit(cfg.entrySeedHashHex);
-      // 按哈希创建 Blob URL（同哈希多 MIME 各一份，内容按哈希一份、只改写一次）。
-      const pickMime = (hash: string, hint?: string): string | null => {
-        const group = expectedByHash.get(hash);
-        if (!group) return null;
-        const jsMime = group.mimes.find((m) => m === "text/javascript" || m === "application/javascript") ;
-        if (hint === "script" && jsMime) return jsMime;
-        if (hint === "style") {
-          const css = group.mimes.find((m) => m === "text/css");
-          if (css) return css;
-        }
-        if (hint === "image") {
-          const img = group.mimes.find((m) => m.startsWith("image/"));
-          if (img) return img;
-        }
-        if (hint === "css") {
-          const css = group.mimes.find((m) => m === "text/css" || m.startsWith("font/") || m.startsWith("image/"));
-          if (css) return css;
-        }
-        return group.mimes[0]!;
-      };
+      // 按哈希创建 Blob URL：内容按哈希一份、只改写一次，类型取唯一签名 MIME（引用上下文不再猜测）。
       const urls = new Map<string, string>();
-      const urlFor = (hash: string, hint?: string): string | null => {
-        const mime = pickMime(hash, hint);
-        if (!mime) return null;
-        return urls.get(`${hash}\n${mime}`) ?? null;
-      };
+      const urlFor = (hash: string): string | null => urls.get(hash) ?? null;
       for (const hash of order) {
         const f = files.get(hash)!;
         const t = textOf(hash);
         let bytes: Uint8Array = f.bytes;
         if (t) {
-          const rewritten = sandboxRewrite(t.kind, t.text, (h, hint) => {
-            const depUrl = (() => {
-              // 依赖先于当前文件装配（后序），其 Blob 已创建；按引用上下文选型。
-              const depMime = pickMime(h, hint);
-              return depMime ? urls.get(`${h}\n${depMime}`) ?? null : null;
-            })();
-            return depUrl;
-          });
+          const rewritten = sandboxRewrite(t.kind, t.text, (h) => urls.get(h) ?? null);
           if (rewritten === null) throw new Error(`引用未装配资源：${hash}`);
           bytes = encoder.encode(rewritten);
         }
         const group = expectedByHash.get(hash)!;
-        for (const mime of group.mimes) {
-          const blob = new Blob([bytes as BlobPart], { type: mime });
-          urls.set(`${hash}\n${mime}`, URL.createObjectURL(blob));
-        }
+        const blob = new Blob([bytes as BlobPart], { type: group.mime });
+        urls.set(hash, URL.createObjectURL(blob));
       }
       // 模块 Worker：data: URL 垫片（不透明来源下模块 Blob 跨源不可加载，见既有说明）。
       const toBase64 = (bytes: Uint8Array): string => {
@@ -276,8 +242,7 @@ export function sandboxLoaderMain(): void {
       }
       const workerMap: Record<string, string> = {};
       for (const h of workerCandidateHashes) {
-        const mime = pickMime(h, "script");
-        const u = mime ? urls.get(`${h}\n${mime}`) : undefined;
+        const u = urls.get(h);
         if (!u || !files.has(h)) continue;
         try { workerMap[u] = dataUrlFor(h); } catch { /* 子图不可装配的候选不注入，交由原构造报错 */ }
       }
@@ -353,7 +318,7 @@ window.Worker.prototype=__OrigWorker.prototype;
       if (!(bytes instanceof ArrayBuffer)) { reportError("文件负载不是 ArrayBuffer"); return; }
       const exp = expectedByHash.get(hash)!;
       if (bytes.byteLength !== exp.size) { reportError(`文件大小与应用单不一致：${hash}`); return; }
-      files.set(hash, { mime: exp.primaryMime, bytes: new Uint8Array(bytes) });
+      files.set(hash, { mime: exp.mime, bytes: new Uint8Array(bytes) });
       try { port.postMessage({ type: "keymaster-sandbox-file-ack", seedHashHex: hash }); } catch { /* 宿主已退出 */ }
       if (files.size === expectedByHash.size) assemble();
     };
